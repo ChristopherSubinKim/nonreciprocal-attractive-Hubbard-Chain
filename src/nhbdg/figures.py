@@ -15,13 +15,16 @@ matplotlib.use("Agg")
 
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
+from matplotlib.ticker import LogLocator, NullFormatter
 import numpy as np
 import pandas as pd
 
 
-# Colour-blind-safe colours, with a marker and a line style in addition to
-# colour whenever curves represent different physical branches.
-COLORS = ("#0072B2", "#D55E00", "#009E73", "#CC79A7")
+# Selected Paul Tol bright colours. This is our publication palette, not an
+# APS-mandated palette. Redundant markers/dashes preserve meaning in grayscale.
+COLORS = ("#4477AA", "#EE6677", "#228833", "#AA3377")
+EXTRA_BRANCH_COLOR = "#333333"
 MARKERS = ("o", "s", "^", "D")
 LINESTYLES = ("-", "--", "-.", ":")
 BRANCH_KEYS = ((24, 0.05), (24, 0.10), (40, 0.05), (40, 0.10))
@@ -29,23 +32,38 @@ BRANCH_KEYS = ((24, 0.05), (24, 0.10), (40, 0.05), (40, 0.10))
 
 plt.rcParams.update(
     {
-        "font.size": 8.0,
-        "axes.labelsize": 8.0,
+        "font.family": "sans-serif",
+        "font.sans-serif": ["Arial", "Helvetica", "DejaVu Sans"],
+        "mathtext.fontset": "stixsans",
+        "font.size": 8.5,
+        "axes.labelsize": 8.5,
         "axes.titlesize": 7.8,
         "xtick.labelsize": 7.5,
         "ytick.labelsize": 7.5,
-        "legend.fontsize": 7.2,
+        "legend.fontsize": 7.5,
         "axes.linewidth": 0.8,
         "xtick.major.width": 0.8,
         "ytick.major.width": 0.8,
         "xtick.minor.width": 0.7,
         "ytick.minor.width": 0.7,
+        "xtick.direction": "in",
+        "ytick.direction": "in",
+        "xtick.top": True,
+        "ytick.right": True,
+        "xtick.major.size": 3.4,
+        "ytick.major.size": 3.4,
+        "xtick.minor.size": 2.0,
+        "ytick.minor.size": 2.0,
         "lines.linewidth": 1.15,
         "lines.markersize": 4.3,
         "pdf.fonttype": 42,
         "ps.fonttype": 42,
         "savefig.dpi": 600,
         "savefig.facecolor": "white",
+        "axes.axisbelow": True,
+        "axes.prop_cycle": plt.cycler(color=COLORS),
+        "figure.constrained_layout.h_pad": 0.09,
+        "figure.constrained_layout.w_pad": 0.06,
     }
 )
 
@@ -96,8 +114,8 @@ def _panel_label(axis: plt.Axes, label: str, *, x: float = -0.12, y: float = 1.0
         y,
         label,
         transform=axis.transAxes,
-        fontsize=9.5,
-        fontweight="bold",
+        fontsize=9.0,
+        fontweight="normal",
         va="bottom",
         ha="left",
         clip_on=False,
@@ -105,11 +123,29 @@ def _panel_label(axis: plt.Axes, label: str, *, x: float = -0.12, y: float = 1.0
 
 
 def _save(figure: plt.Figure, output: Path, stem: str) -> None:
+    # Use consistent journal-size typography, including compact nested panels.
+    for axis in figure.axes:
+        for legend in [axis.get_legend()]:
+            if legend is not None:
+                for label in legend.get_texts():
+                    label.set_fontsize(max(7.0, label.get_fontsize()))
+        for line in axis.get_xgridlines() + axis.get_ygridlines():
+            line.set_color("0.93")
+            line.set_linewidth(0.45)
     output.mkdir(parents=True, exist_ok=True)
     save_options = {"bbox_inches": "tight", "pad_inches": 0.035, "facecolor": "white"}
     figure.savefig(output / f"{stem}.pdf", **save_options)
     figure.savefig(output / f"{stem}.png", dpi=600, **save_options)
     plt.close(figure)
+
+
+def _legend_above(axis: plt.Axes, *, ncol: int = 2, **kwargs) -> None:
+    """Reserve layout space for a legend instead of covering numerical data."""
+    axis.legend(
+        loc="lower center", bbox_to_anchor=(0.5, 1.025), borderaxespad=0.0,
+        frameon=False, ncol=ncol, handlelength=1.7, handletextpad=0.4,
+        columnspacing=0.9, **kwargs,
+    )
 
 
 def _run_profile(profiles: pd.DataFrame, run_id: str) -> pd.DataFrame:
@@ -178,11 +214,12 @@ def _plot_validation_summary(axis: plt.Axes, summary: pd.DataFrame) -> None:
                     label=label if label not in shown_labels else None,
                 )
                 shown_labels.add(label)
-    axis.set_yscale("log")
+    axis.ticklabel_format(axis="y", style="sci", scilimits=(0, 0), useMathText=True)
+    axis.set_ylim(bottom=0)
     axis.set_xticks(range(len(categories)), [label for label, _ in categories])
     axis.set_ylabel("max. relative discrepancy")
     axis.grid(axis="y", which="major", color="0.88", lw=0.5)
-    axis.legend(loc="lower left", frameon=False, handlelength=1.0, labelspacing=0.2)
+    _legend_above(axis)
 
 
 def figure02(data: Path, output: Path) -> None:
@@ -280,13 +317,15 @@ def figure03(data: Path, output: Path) -> None:
     """Fig. 3: weak-link crossover using each physical branch only once."""
 
     branch = _accepted(_read(data / "fig3.csv"))
-    thresholds = _read(data / "thresholds.csv")
-    figure = plt.figure(figsize=(7.0, 4.55), layout="constrained")
-    grid = figure.add_gridspec(2, 2, height_ratios=(1.0, 0.72), wspace=0.17, hspace=0.14)
+    audit = _accepted(_read(data / "branch_audit.csv"))
+    collapse = _read(data / "collapse_quality.csv")
+    matched = _read(data / "matched_gl_quality.csv")
+    figure = plt.figure(figsize=(7.0, 4.8), layout="constrained")
+    grid = figure.add_gridspec(2, 2, height_ratios=(1.0, 0.90), wspace=0.12, hspace=0.14)
     lambda_axis = figure.add_subplot(grid[0, 0])
     chi_axis = figure.add_subplot(grid[0, 1])
-    threshold_axis = figure.add_subplot(grid[1, 0])
-    scale_axis = figure.add_subplot(grid[1, 1])
+    quality_axis = figure.add_subplot(grid[1, 0])
+    matched_axis = figure.add_subplot(grid[1, 1])
 
     for length, g in BRANCH_KEYS:
         source = _branch_source(branch, length, g)
@@ -297,13 +336,16 @@ def figure03(data: Path, output: Path) -> None:
             axis.loglog(
                 source[x_column], source["metric_violation"], color=colour, linestyle=linestyle,
                 marker=marker, markevery=_sparse_every(len(source), 10), markerfacecolor="white",
-                markeredgewidth=0.85, ms=3.9,
+                markeredgewidth=0.95, ms=4.4, lw=1.45,
             )
     lambda_axis.set(xlabel=r"$\lambda$", ylabel=r"$M_{\rm mc}$")
     chi_axis.set(xlabel=r"$\chi=\lambda e^{gL}$", ylabel=r"$M_{\rm mc}$")
     for axis in (lambda_axis, chi_axis):
-        axis.set_ylim(1.0e-11, 1.25)
+        axis.set_ylim(1.0e-5, 1.05)
         axis.grid(which="major", color="0.90", lw=0.55)
+        axis.axhspan(1.0e-4, 1.0e-1, color="0.92", zorder=-3)
+    lambda_axis.set_xlim(1.0e-4, 1.05)
+    chi_axis.set_xlim(1.0e-3, 10.0)
     figure.legend(
         handles=_branch_handles(),
         loc="outside upper center",
@@ -314,128 +356,51 @@ def figure03(data: Path, output: Path) -> None:
         columnspacing=1.05,
     )
 
-    metric_thresholds = thresholds.loc[
-        (thresholds["study"] == "fig3")
-        & thresholds["quantity"].isin(["metric_1e-4", "metric_1e-3", "metric_1e-2"])
-        & np.isfinite(thresholds["chi_c"])
-    ].copy()
-    metric_styles = {
-        "metric_1e-4": ("o", r"$M_{\rm mc}=10^{-4}$"),
-        "metric_1e-3": ("s", r"$M_{\rm mc}=10^{-3}$"),
-        "metric_1e-2": ("^", r"$M_{\rm mc}=10^{-2}$"),
-    }
-    threshold_handles: list[Line2D] = []
-    for quantity, (marker, label) in metric_styles.items():
-        source = metric_thresholds.loc[metric_thresholds["quantity"] == quantity]
-        for _, row in source.iterrows():
-            colour, _, _ = _branch_style(int(row["L"]), float(row["g"]))
-            threshold_axis.scatter(
-                row["g"] * row["L"],
-                row["chi_c"],
-                color=colour,
-                marker=marker,
-                s=28,
-                zorder=3,
-            )
-        threshold_handles.append(Line2D([], [], color="0.18", marker=marker, linestyle="None", markerfacecolor="white", label=label))
+    order = ["lambda", "chi"]
+    quality = collapse.set_index("coordinate").reindex(order)
+    x = np.arange(2)
+    width = 0.27
+    mean_bars = quality_axis.bar(x - width / 2, quality["mean_log10_std"], width, color=COLORS[0], edgecolor="0.25", linewidth=0.55, label="mean")
+    max_bars = quality_axis.bar(x + width / 2, quality["max_log10_std"], width, color="0.85", hatch="//", edgecolor="0.25", linewidth=0.55, label="maximum")
+    quality_axis.bar_label(mean_bars, fmt="%.3f", padding=4, fontsize=7.5)
+    quality_axis.bar_label(max_bars, fmt="%.3f", padding=4, fontsize=7.5)
+    quality_axis.set(
+        xticks=x,
+        xticklabels=[r"$\lambda$", r"$\chi$"],
+        ylabel=r"std. dev. of $\log_{10}M_{\rm mc}$",
+        ylim=(0.0, 1.25),
+    )
+    _legend_above(quality_axis)
 
-    threshold_axis.set(
-        xlabel=r"$gL$",
-        ylabel=r"$\chi_c$",
-        yscale="log",
-        xlim=(1.05, 4.15),
-        ylim=(7.0e-3, 3.0e-1),
+    matched_spec = matched.iloc[0]
+    matched_keys = (
+        (int(matched_spec["L_first"]), float(matched_spec["g_first"]), EXTRA_BRANCH_COLOR, "v", "-"),
+        (int(matched_spec["L_second"]), float(matched_spec["g_second"]), COLORS[2], "^", "--"),
     )
-    threshold_axis.set_xticks([1.2, 2.0, 2.4, 4.0])
-    threshold_axis.grid(axis="y", which="major", color="0.90", lw=0.55)
-    threshold_axis.legend(
-        handles=threshold_handles,
-        loc="upper center",
-        ncol=3,
-        frameon=False,
-        handletextpad=0.25,
-        columnspacing=0.55,
-        labelspacing=0.15,
-        fontsize=6.9,
+    for length, g, colour, marker, linestyle in matched_keys:
+        source = _unique_lambda(audit.loc[(audit["L"] == length) & np.isclose(audit["g"], g) & (audit["chi"] > 0.0)])
+        matched_axis.loglog(
+            source["chi"], source["metric_violation"], color=colour, marker=marker,
+            linestyle=linestyle, markevery=_sparse_every(len(source), 9), markerfacecolor="white",
+            markeredgewidth=0.95, ms=4.4, lw=1.45, label=rf"$L={length},\ g={g:.2f}$",
+        )
+    matched_axis.axhspan(1.0e-4, 1.0e-1, color="0.92", zorder=-3)
+    matched_axis.set(
+        xlabel=r"$\chi=\lambda e^{gL}$", ylabel=r"$M_{\rm mc}$",
+        xlim=(1.0e-5, 1.0), ylim=(1.0e-8, 1.05),
     )
-
-    comparison = thresholds.loc[
-        (thresholds["study"] == "fig3")
-        & np.isclose(thresholds["g"], 0.05)
-        & thresholds["quantity"].isin(["metric_1e-2", "pair"])
-    ].copy()
-    x_locations = {24: 0.0, 40: 1.0}
-    comparison_handles = [
-        Line2D([], [], color="0.20", marker="o", linestyle="None", label=r"$M_{\rm mc}=10^{-2}$"),
-        Line2D([], [], color="0.20", marker="s", linestyle="None", markerfacecolor="white", label=r"$\delta P_{\rm bulk}=10^{-2}$"),
-    ]
-    for length in (24, 40):
-        colour, _, _ = _branch_style(length, 0.05)
-        metric = comparison.loc[(comparison["L"] == length) & (comparison["quantity"] == "metric_1e-2")]
-        pair = comparison.loc[(comparison["L"] == length) & (comparison["quantity"] == "pair")]
-        metric_x = x_locations[length] - 0.11
-        pair_x = x_locations[length] + 0.11
-        if not metric.empty and np.isfinite(metric["chi_c"].iloc[0]):
-            scale_axis.scatter(metric_x, metric["chi_c"].iloc[0], color=colour, marker="o", s=32, zorder=3)
-        if not pair.empty and np.isfinite(pair["chi_c"].iloc[0]):
-            scale_axis.scatter(
-                pair_x,
-                pair["chi_c"].iloc[0],
-                color=colour,
-                marker="s",
-                facecolors="white",
-                linewidths=1.0,
-                s=34,
-                zorder=4,
-            )
-        elif not pair.empty:
-            endpoint = float(pair["max_chi"].iloc[0])
-            scale_axis.scatter(
-                pair_x,
-                endpoint,
-                color=colour,
-                marker="^",
-                facecolors="white",
-                linewidths=1.0,
-                s=38,
-                zorder=4,
-            )
-            scale_axis.annotate(
-                "",
-                xy=(pair_x, endpoint * 1.40),
-                xytext=(pair_x, endpoint * 1.03),
-                arrowprops={"arrowstyle": "-|>", "color": colour, "lw": 0.8},
-            )
-            scale_axis.text(
-                pair_x - 0.06,
-                endpoint * 0.67,
-                "not reached\nby PBC",
-                fontsize=7.0,
-                ha="right",
-                va="top",
-            )
-    scale_axis.set(
-        xticks=[0.0, 1.0],
-        xticklabels=[r"$L=24$", r"$L=40$"],
-        ylabel=r"crossover scale $\chi_x$",
-        yscale="log",
-        xlim=(-0.42, 1.42),
-        ylim=(6.0e-2, 1.5e1),
-    )
-    scale_axis.set_title(r"$g=0.05$", loc="left", pad=2.0, fontsize=7.8)
-    scale_axis.grid(axis="y", which="major", color="0.90", lw=0.55)
-    scale_axis.legend(
-        handles=comparison_handles,
-        loc="upper left",
-        frameon=False,
-        handletextpad=0.35,
-        labelspacing=0.2,
+    _legend_above(matched_axis)
+    matched_axis.grid(which="major", color="0.90", lw=0.55)
+    matched_annotation = rf"$gL={float(matched_spec['gL']):.1f}$"
+    matched_axis.text(
+        0.98, 0.06, matched_annotation,
+        transform=matched_axis.transAxes, ha="right", va="bottom", fontsize=7.1,
     )
 
     _panel_label(lambda_axis, "(a)", x=-0.15)
     _panel_label(chi_axis, "(b)", x=-0.15)
-    _panel_label(threshold_axis, "(c)", x=-0.15)
-    _panel_label(scale_axis, "(d)", x=-0.15)
+    _panel_label(quality_axis, "(c)", x=-0.15)
+    _panel_label(matched_axis, "(d)", x=-0.15)
     _save(figure, output, "fig03_weak_link_crossover")
 
 
@@ -456,37 +421,39 @@ def figure04(data: Path, output: Path) -> None:
     spectra = _read(data / "spectra.csv")
     snapshots = _read(data / "fig4_snapshots.csv")
 
-    figure = plt.figure(figsize=(7.0, 4.8), layout="constrained")
+    figure = plt.figure(figsize=(7.0, 5.0), layout="constrained")
     outer = figure.add_gridspec(2, 2, height_ratios=(0.86, 1.0), wspace=0.16, hspace=0.14)
     trajectory_axis = figure.add_subplot(outer[0, 0])
     profile_axis = figure.add_subplot(outer[0, 1])
     spectrum_grid = outer[1, 0].subgridspec(1, 3, wspace=0.08)
     spectrum_axes = [figure.add_subplot(spectrum_grid[0, index]) for index in range(3)]
-    control_grid = outer[1, 1].subgridspec(1, 2, wspace=0.12)
-    pair_control_axis = figure.add_subplot(control_grid[0, 0])
-    gamma_control_axis = figure.add_subplot(control_grid[0, 1])
+    control_grid = outer[1, 1].subgridspec(3, 1, height_ratios=(0.16, 1.0, 1.0), hspace=0.12)
+    control_header = figure.add_subplot(control_grid[0, 0])
+    control_header.set_axis_off()
+    pair_control_axis = figure.add_subplot(control_grid[1, 0])
+    gamma_control_axis = figure.add_subplot(control_grid[2, 0])
 
     trajectory = _unique_lambda(branch.loc[(branch["L"] == 40) & np.isclose(branch["g"], 0.05) & (branch["chi"] > 0.0)])
     diagnostics = (
         ("metric_violation", COLORS[0], "o", r"$M_{\rm mc}$"),
         ("delta_P_bulk", COLORS[1], "s", r"$\delta P_{\rm bulk}$"),
     )
-    for column, colour, marker, label in diagnostics:
+    for index, (column, colour, marker, label) in enumerate(diagnostics):
         source = trajectory.loc[trajectory[column] > 0.0]
         trajectory_axis.loglog(
             source["chi"], source[column], color=colour, marker=marker,
             markevery=_sparse_every(len(source), 10), markerfacecolor="white", markeredgewidth=0.85,
-            ms=3.9, label=label,
+            ms=3.9, linestyle=LINESTYLES[index], label=label,
         )
     gamma = trajectory.loc[trajectory["gamma_max_over_t"] > 1.0e-12]
     trajectory_axis.loglog(
         gamma["chi"], gamma["gamma_max_over_t"], color=COLORS[2], marker="^",
         markevery=_sparse_every(len(gamma), 10), markerfacecolor="white", markeredgewidth=0.85,
-        ms=3.9, label=r"$\Gamma_{\max}/t$",
+        ms=3.9, linestyle="-.", label=r"$\Gamma_{\max}/t$",
     )
-    trajectory_axis.set(xlabel=r"$\chi=\lambda e^{gL}$", ylabel="diagnostic magnitude", ylim=(1.0e-10, 1.4))
+    trajectory_axis.set(xlabel=r"$\chi=\lambda e^{gL}$", ylabel="diagnostic magnitude", xlim=(1e-4, 10), ylim=(1.0e-8, 1.4))
     trajectory_axis.grid(which="major", color="0.90", lw=0.55)
-    trajectory_axis.legend(loc="upper left", frameon=False, handlelength=1.55, labelspacing=0.3)
+    _legend_above(trajectory_axis, ncol=3)
     trajectory_axis.text(0.97, 0.05, r"$L=40,\ g=0.05$", transform=trajectory_axis.transAxes, ha="right", va="bottom")
 
     all_snapshots = snapshots.loc[snapshots["L"] == 40].sort_values("lambda")
@@ -498,10 +465,7 @@ def figure04(data: Path, output: Path) -> None:
         colour, linestyle = snapshot_styles[min(index, len(snapshot_styles) - 1)]
         profile_axis.plot(profile["j"], profile["P_real"], color=colour, linestyle=linestyle, lw=1.2, label=_snapshot_label(row))
     profile_axis.set(xlabel=r"site $j$", ylabel=r"$\operatorname{Re}P_j/t^2$")
-    profile_axis.legend(
-        loc="lower center", bbox_to_anchor=(0.5, 0.015), ncol=2,
-        frameon=False, handlelength=1.75, labelspacing=0.25, columnspacing=0.8,
-    )
+    _legend_above(profile_axis, ncol=2)
 
     # Three readable small multiples are more informative than overlaid spectra.
     # Select an existing state with a visibly complex spectrum, rather than the
@@ -557,26 +521,31 @@ def figure04(data: Path, output: Path) -> None:
         endpoint_gamma.append(float(endpoint["gamma_max_over_t"].iloc[0]) if not endpoint.empty else np.nan)
         control_gamma.append(float(control["gamma_max_over_t"].iloc[0]) if not control.empty else np.nan)
     control_handles = [
-        Line2D([], [], color=COLORS[0], marker="o", linestyle="None", markerfacecolor="white", label="NH PBC"),
-        Line2D([], [], color="0.35", marker="s", linestyle="None", markerfacecolor="white", label="bandwidth-matched Hermitian"),
+        Patch(facecolor=COLORS[0], edgecolor="0.25", label="NH PBC"),
+        Patch(facecolor="0.90", edgecolor="0.25", hatch="///", label="matched Hermitian"),
     ]
-    category_offset = 0.05
+    category_offset = 0.17
     for axis, nh_values, hermitian_values, ylabel in (
         (pair_control_axis, endpoint_pairs, control_pairs, r"$P_{\rm bulk}/t^2$"),
         (gamma_control_axis, endpoint_gamma, control_gamma, r"$\Gamma_{\max}/t$"),
     ):
-        axis.scatter(locations - category_offset, nh_values, color=COLORS[0], marker="o", facecolors="white", linewidths=1.0, s=27, zorder=3)
-        axis.scatter(locations + category_offset, hermitian_values, color="0.35", marker="s", facecolors="white", linewidths=1.0, s=27, zorder=3)
-        axis.set(xticks=locations, xticklabels=[r"$L=24$", r"$L=40$"], ylabel=ylabel, xlim=(-0.25, 1.25))
-        axis.tick_params(axis="x", pad=1.5)
-        axis.yaxis.labelpad = 2.0
-    pair_control_axis.set_ylim(0.0, 0.135)
-    pair_control_axis.set_yticks([0.0, 0.04, 0.08, 0.12])
-    gamma_control_axis.set_ylim(0.0, 0.11)
-    figure.legend(
+        axis.barh(locations - category_offset, nh_values, height=0.29, color=COLORS[0], edgecolor="0.25", linewidth=0.55)
+        axis.barh(locations + category_offset, hermitian_values, height=0.29, color="0.90", edgecolor="0.25", hatch="///", linewidth=0.55)
+        axis.set(yticks=locations, yticklabels=[r"$L=24$", r"$L=40$"], xlabel=ylabel, ylim=(1.55, -0.55))
+        axis.grid(axis="x", color="0.93", linewidth=0.45)
+        axis.tick_params(axis="y", left=False, right=False)
+    pair_control_axis.set_xlim(0.0, 0.145)
+    pair_control_axis.set_xticks([0.0, 0.05, 0.10])
+    gamma_control_axis.set_xlim(0.0, 0.115)
+    gamma_control_axis.set_xticks([0, 0.05, 0.10])
+    # Zero-length bars are marked explicitly, without inventing a visible height.
+    for y, value in zip(locations + category_offset, control_gamma):
+        if np.isclose(value, 0, atol=1e-12):
+            gamma_control_axis.plot(0, y, marker="|", color="0.25", ms=6, clip_on=False)
+            gamma_control_axis.annotate("0", (0, y), xytext=(4, 0), textcoords="offset points", va="center", fontsize=7)
+    control_header.legend(
         handles=control_handles,
         loc="center",
-        bbox_to_anchor=(0.77, 0.455),
         ncol=2,
         frameon=False,
         handlelength=1.35,
@@ -589,7 +558,7 @@ def figure04(data: Path, output: Path) -> None:
     _panel_label(trajectory_axis, "(a)", x=-0.15)
     _panel_label(profile_axis, "(b)", x=-0.15)
     _panel_label(spectrum_axes[0], "(c)", x=-0.42, y=1.06)
-    _panel_label(pair_control_axis, "(d)", x=-0.42, y=1.06)
+    _panel_label(control_header, "(d)", x=-0.15, y=1.06)
     _save(figure, output, "fig04_pbc_endpoint")
 
 
@@ -619,16 +588,19 @@ def figure_s1(data: Path, output: Path) -> None:
 
     error_source = raw if not raw.empty else rescaled
     if not error_source.empty:
-        error_axis.semilogy(
+        error_axis.plot(
             error_source["q"], error_source["covariance_error"], color=COLORS[0], linestyle="-", marker="o",
             markerfacecolor="white", label="direct / rescaled\n(indistinguishable)",
         )
     error_axis.set(xlabel=r"$q=g(L-1)$", ylabel="relative covariance error")
+    error_axis.set_ylim(0, 5.3e-11)
+    error_axis.ticklabel_format(axis="y", style="sci", scilimits=(0, 0), useMathText=True)
     error_axis.grid(which="major", color="0.90", lw=0.55)
-    error_axis.legend(loc="lower right", frameon=False, handlelength=1.55)
+    _legend_above(error_axis, ncol=1)
 
     _plot_validation_summary(validation_axis, validation)
-    validation_axis.set_title("validation set", loc="left", pad=2.0)
+    for axis in (condition_axis, error_axis):
+        axis.set_xticks([0, 4, 8, 12, 16])
 
     _panel_label(condition_axis, "(a)", x=-0.18)
     _panel_label(error_axis, "(b)", x=-0.18)
@@ -654,8 +626,10 @@ def figure_s2(data: Path, output: Path) -> None:
             marker=MARKERS[index], markevery=(marker_start, marker_every), markerfacecolor="white",
             markeredgewidth=0.8, ms=3.4,
         )
-        directional_axis.semilogy(source["omega"], source["G_1L_abs"], color=colour, linestyle="-", lw=1.15)
-        directional_axis.semilogy(source["omega"], source["G_L1_abs"], color=colour, linestyle="--", lw=1.15)
+        direction_markers = dict(marker=MARKERS[index], markevery=(marker_start, marker_every),
+                                 markerfacecolor="white", markeredgewidth=0.8, ms=3.4)
+        directional_axis.semilogy(source["omega"], source["G_1L_abs"], color=colour, linestyle="-", lw=1.15, **direction_markers)
+        directional_axis.semilogy(source["omega"], source["G_L1_abs"], color=colour, linestyle="--", lw=1.15, **direction_markers)
         stripped_axis.semilogy(
             source["omega"], source["stripped_1L_abs"], color=colour, linestyle="-", lw=1.15,
             marker=MARKERS[index], markevery=(marker_start, marker_every), markerfacecolor="white",
@@ -678,8 +652,6 @@ def figure_s2(data: Path, output: Path) -> None:
         loc="outside upper center",
         ncol=3,
         frameon=False,
-        title=r"$q=g(L-1)$; line style denotes direction",
-        title_fontsize=7.2,
         handlelength=1.7,
         handletextpad=0.4,
         columnspacing=1.0,
@@ -689,6 +661,10 @@ def figure_s2(data: Path, output: Path) -> None:
     ldos_axis.set_ylabel(r"$t\,\rho_{\rm center}(\omega)$")
     directional_axis.set_ylabel(r"$t\,|G^{pp}_{ij}(\omega)|$")
     stripped_axis.set(xlabel=r"$\omega/t$", ylabel=r"$t\times$ stripped $|G^{pp}_{ij}(\omega)|$")
+    # Show the spectral window; the processed table retains the full tails.
+    stripped_axis.set_xlim(-2.7, 2.7)
+    directional_axis.set_ylim(1e-10, 1e4)
+    stripped_axis.set_ylim(1e-8, 1e2)
     for axis in axes:
         axis.grid(which="major", color="0.91", lw=0.5)
     ldos_axis.tick_params(labelbottom=False)
@@ -701,7 +677,7 @@ def figure_s2(data: Path, output: Path) -> None:
 
 S3_QUANTITIES = {
     "s_min": (r"$s_{\min}$", False),
-    "minimum_eigenvalue_separation": (r"minimum eigenvalue separation $/t$", True),
+    "minimum_eigenvalue_separation": (r"$d_{\min}/t$", True),
     "right_condition": (r"$\kappa(R)$", True),
     "field_residual": ("SCF field residual", True),
 }
@@ -732,17 +708,22 @@ def _plot_s3_quantity(axis: plt.Axes, branch: pd.DataFrame, column: str) -> None
     axis.set(xscale="log", xlabel=r"$\lambda$", ylabel=ylabel)
     if logarithmic_y:
         axis.set_yscale("log")
+        axis.yaxis.set_major_locator(LogLocator(base=10, subs=(1.0,), numticks=5))
+        axis.yaxis.set_minor_formatter(NullFormatter())
+    if column == "minimum_eigenvalue_separation":
+        axis.set_yticks([0.002, 0.01, 0.05], [r"$2\times10^{-3}$", r"$10^{-2}$", r"$5\times10^{-2}$"])
     axis.grid(which="major", color="0.90", lw=0.5)
 
 
 def _decorate_s3_threshold(axis: plt.Axes, column: str) -> None:
     if column == "s_min":
         axis.axhline(0.70, color="0.38", linestyle="--", lw=0.85)
-        axis.text(0.98, 0.08, "acceptance", transform=axis.transAxes, ha="right", va="bottom", fontsize=7.0)
+        axis.text(0.03, 0.23, r"$s_{\min}\geq0.70$", transform=axis.transAxes, ha="left", va="bottom", fontsize=7.5)
         axis.set_ylim(0.66, 1.03)
     elif column == "field_residual":
         axis.axhline(1.0e-10, color="0.38", linestyle="--", lw=0.85)
-        axis.text(0.02, 0.08, "SCF tolerance", transform=axis.transAxes, ha="left", va="bottom", fontsize=7.0)
+        axis.text(0.03, 0.10, r"tolerance $10^{-10}$", transform=axis.transAxes, ha="left", va="bottom", fontsize=7.5)
+        axis.set_ylim(top=1.3e-10)
 
 
 def _make_s3_split(
@@ -810,6 +791,112 @@ def figure_s3(data: Path, output: Path) -> None:
     )
 
 
+def figure_s4(data: Path, output: Path) -> None:
+    """Supplementary Fig. S4: fixed-filling and projector audit."""
+
+    audit = _read(data / "branch_audit.csv")
+    forward = _accepted(audit)
+    figure, axes = plt.subplots(2, 2, figsize=(7.0, 4.9), layout="constrained")
+    filling_axis, separation_axis, algebra_axis, reverse_axis = axes.ravel()
+
+    filling_data = _read(data / "filling_audit.csv")
+    filling = filling_data.loc[
+        (filling_data["L"] == 40) & np.isclose(filling_data["g"], 0.05)
+    ].copy()
+    filling_styles = {
+        "obc": (COLORS[0], "o", "-", "OBC"),
+        "middle": (COLORS[1], "s", "--", "crossover"),
+        "pbc": (COLORS[3], "D", ":", "PBC"),
+    }
+    for location, (colour, marker, linestyle, label) in filling_styles.items():
+        source = filling.loc[filling["audit_location"] == location].sort_values("mu")
+        filling_axis.plot(
+            source["mu"], source["achieved_filling"] - 0.8, color=colour, marker=marker,
+            linestyle=linestyle, lw=1.4, markerfacecolor="white", markeredgewidth=0.9,
+            label=label,
+        )
+    filling_axis.axhline(0.0, color="0.35", linestyle=":", lw=0.9)
+    filling_axis.set(xlabel=r"$\mu/t$", ylabel=r"$N(\mu)/L-n_{\rm target}$")
+    _legend_above(filling_axis, ncol=3)
+
+    audit_keys = ((20, 0.10), (24, 0.05), (24, 0.10), (40, 0.05), (40, 0.10))
+    audit_colours = (EXTRA_BRANCH_COLOR, *COLORS)
+    for (length, g), colour, marker, linestyle in zip(audit_keys, audit_colours, ("v", "o", "s", "^", "D"), ("-", "--", "-.", ":", "-")):
+        source = _unique_lambda(forward.loc[(forward["L"] == length) & np.isclose(forward["g"], g) & (forward["lambda"] > 0.0)])
+        separation_axis.semilogx(
+            source["lambda"], source["real_line_gap"], color=colour, marker=marker,
+            linestyle=linestyle, markevery=_sparse_every(len(source), 8), markerfacecolor="white",
+            markeredgewidth=0.9, ms=4.2, lw=1.35, label=rf"$L={length},\ g={g:.2f}$",
+        )
+    separation_axis.set(
+        xlabel=r"$\lambda$", ylabel=r"real line gap $\Delta_{\mathrm{R}}/t$",
+        xlim=(1.0e-4, 1.05), ylim=(0.345, 0.395),
+    )
+    separation_axis.legend(
+        frameon=False, loc="lower center", bbox_to_anchor=(0.5, 1.025), ncol=2,
+        handlelength=1.45, handletextpad=0.3, columnspacing=0.65, fontsize=6.35,
+        borderaxespad=0.0,
+    )
+
+    representative = _unique_lambda(
+        forward.loc[(forward["L"] == 40) & np.isclose(forward["g"], 0.05) & (forward["lambda"] > 0.0)]
+    )
+    for column, colour, marker, label in (
+        ("projector_idempotency", COLORS[0], "o", r"$\|C^2-C\|/\|C\|$"),
+        ("biorthogonality_error", COLORS[1], "s", r"$\|L^\dagger R-I\|/\|I\|$"),
+        ("projector_trace_error", COLORS[2], "^", r"$|\operatorname{Tr}C-L|$"),
+    ):
+        source = representative.copy()
+        display_values = np.maximum(source[column].to_numpy(float), 1.0e-16)
+        algebra_axis.loglog(
+            source["lambda"], display_values, color=colour, marker=marker,
+            markerfacecolor="white", markeredgewidth=0.8, markevery=_sparse_every(len(source), 8), label=label,
+        )
+    algebra_axis.axhline(1.0e-8, color="0.35", linestyle=":", lw=0.9, label="acceptance bound")
+    algebra_axis.set(xlabel=r"$\lambda$", ylabel="projector residual", ylim=(5.0e-17, 3.0e-7))
+    _legend_above(algebra_axis, ncol=2)
+
+    returned = audit.loc[audit["kind"] == "reverse_obc_endpoint"].sort_values(["L", "g"])
+    labels = [rf"${int(row.L)},{float(row.g):.2f}$" for row in returned.itertuples()]
+    positions = np.arange(len(returned), dtype=float)
+    offsets = (-1.5, -0.5, 0.5, 1.5)
+    bar_width = 0.18
+    plotting_floor = 1.0e-10
+    error_columns = (
+        ("projector_error_to_endpoint", COLORS[0], "o", "projector"),
+        ("density_error_to_endpoint", COLORS[1], "s", "density"),
+        ("pair_product_error_to_endpoint", COLORS[2], "^", "pair product"),
+        ("spectrum_error_to_endpoint", COLORS[3], "D", "spectrum"),
+    )
+    hatches = ("", "//", "xx", "..")
+    for offset, (column, colour, _marker, label), hatch in zip(offsets, error_columns, hatches):
+        values = np.maximum(returned[column].to_numpy(float), plotting_floor)
+        reverse_axis.bar(
+            positions + offset * bar_width, values - plotting_floor, width=bar_width,
+            bottom=plotting_floor, color=colour, edgecolor="0.18", linewidth=0.55,
+            hatch=hatch, label=label, zorder=2,
+        )
+    reverse_axis.set_yscale("log")
+    reverse_axis.axhline(1.0e-7, color="0.35", linestyle=":", lw=0.9)
+    reverse_axis.set(
+        xticks=positions,
+        xticklabels=labels,
+        xlabel=r"$(L,g)$",
+        ylabel=r"PBC$\to$OBC return error",
+        ylim=(1.0e-10, 3.0e-7),
+    )
+    reverse_axis.grid(axis="y", which="major", color="0.90", lw=0.5, zorder=0)
+    reverse_axis.legend(
+        frameon=False, loc="lower center", bbox_to_anchor=(0.5, 1.025), ncol=2,
+        handlelength=1.35, handletextpad=0.25, columnspacing=0.55, fontsize=6.35,
+        borderaxespad=0.0,
+    )
+
+    for axis, label in zip(axes.ravel(), ("(a)", "(b)", "(c)", "(d)")):
+        _panel_label(axis, label, x=-0.15)
+    _save(figure, output, "figS4_projector_filling_audit")
+
+
 def make(data: Path, output: Path, selected: str = "all") -> None:
     """Render one selected figure or the complete publication figure set."""
 
@@ -820,6 +907,7 @@ def make(data: Path, output: Path, selected: str = "all") -> None:
         "figS1": figure_s1,
         "figS2": figure_s2,
         "figS3": figure_s3,
+        "figS4": figure_s4,
     }
     for name, function in functions.items():
         if selected in {"all", name}:
